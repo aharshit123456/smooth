@@ -44,7 +44,10 @@ pub enum Tick {
     Windows,
     /// Is anything covering a screen?
     Look,
+    /// Has Explorer shown its taskbar again?
     Cover,
+    /// The same, for a taskbar that may be new.
+    CoverAgain,
     Tip,
     /// The pointer left a preview.
     Unhover,
@@ -610,7 +613,8 @@ impl App {
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
-            Tick::Cover => taskbar::cover_again(),
+            Tick::Cover => taskbar::cover(),
+            Tick::CoverAgain => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {
@@ -799,7 +803,7 @@ impl App {
                     s.forget_strip();
                 }
                 self.reserve();
-                self.after(Tick::Cover, 1500);
+                self.after(Tick::CoverAgain, 1500);
             }
             Ev::Strip => {
                 for s in &mut self.screens {
@@ -997,7 +1001,6 @@ impl App {
             }
             Msg::Windows(wins::Change::Taskbar) => {
                 if !self.run.trial {
-                    taskbar::cover();
                     self.after(Tick::Cover, 300);
                 }
             }
@@ -1332,7 +1335,7 @@ impl App {
         let on = !self.run.trial;
         if on && g.replace_taskbar {
             taskbar::hide();
-            self.after(Tick::Cover, 500);
+            self.after(Tick::CoverAgain, 500);
             // Better before there is a tray host of ours in between, but not at any price.
             taskbar::finish(Duration::from_millis(300));
             tray::start(self.link.post(Msg::Tray));

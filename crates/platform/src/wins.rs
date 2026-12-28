@@ -546,7 +546,8 @@ thread_local! {
     static POST: RefCell<Option<Post<Change>>> = const { RefCell::new(None) };
     static FOLLOWED: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
-    static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// When each taskbar of Explorer was last shown. There is one for every screen, often shown together.
+    static SHOWN: RefCell<HashMap<isize, Instant>> = RefCell::new(HashMap::new());
 }
 
 /// Watch for what the shell hook does not report. Runs on its own thread; costs nothing while nothing happens.
@@ -578,10 +579,12 @@ pub fn watch(post: Post<Change>) {
                 }
                 // Explorer may show it as often as we hide it. Whoever hears of it looks again a little later.
                 let now = Instant::now();
-                if SHOWN.get().is_some_and(|t| now - t < MOVES) {
+                if SHOWN.with_borrow(|s| s.get(&id(h)).is_some_and(|t| now - *t < MOVES)) {
                     return;
                 }
-                SHOWN.set(Some(now));
+                SHOWN.with_borrow_mut(|s| s.insert(id(h), now));
+                // Here and not where the bar is drawn: until that gets to it, the taskbar would be seen.
+                crate::taskbar::cover_one(h);
                 Change::Taskbar
             }
             _ => Change::List,

@@ -19,6 +19,12 @@ fn note() -> PathBuf {
     data_dir().join("taskbar.txt")
 }
 
+/// Whether a window with the class of a taskbar is one of Explorer's, and not a tray host like ours.
+fn is_explorers(h: HWND) -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    pid != unsafe { GetCurrentProcessId() } && crate::util::process_path(pid).is_some_and(|p| p.to_lowercase().ends_with("\\explorer.exe"))
+}
 /// Explorer's taskbars. The tray host of this app has the same class name and must not be touched.
 pub fn explorer_bars() -> Vec<HWND> {
     let mut out = vec![];
@@ -26,9 +32,7 @@ pub fn explorer_bars() -> Vec<HWND> {
         for class in [w!("Shell_TrayWnd"), w!("Shell_SecondaryTrayWnd")] {
             let mut after = None;
             while let Ok(h) = FindWindowExW(None, after, class, None) {
-                let mut pid = 0;
-                GetWindowThreadProcessId(h, Some(&mut pid));
-                if pid != GetCurrentProcessId() && crate::util::process_path(pid).is_some_and(|p| p.to_lowercase().ends_with("\\explorer.exe")) {
+                if is_explorers(h) {
                     out.push(h);
                 }
                 after = Some(h);
@@ -123,8 +127,8 @@ pub fn finish(time: Duration) -> bool {
     }
 }
 
-/// It is being given back, so nobody may hide it again.
-static RETURNED: AtomicBool = AtomicBool::new(false);
+/// It is not ours: never taken by this process, or being given back. So nobody here may hide it.
+static RETURNED: AtomicBool = AtomicBool::new(true);
 
 pub fn hidden() -> bool {
     note().exists()
@@ -142,21 +146,29 @@ pub fn hide() {
         cover();
     });
 }
-/// Hide what Explorer has shown again.
+/// Hide what Explorer has shown again. Only that: telling Explorer to hide its taskbars by themselves as well
+/// makes it go over all of them, and it may show one again, for us to hide, and so on.
 pub fn cover() {
     if RETURNED.load(SeqCst) || !hidden() {
         return;
     }
-    for h in explorer_bars() {
-        unsafe {
-            if IsWindowVisible(h).as_bool() {
-                // Not waiting: if Explorer hangs, the bar must not hang with it.
-                let _ = ShowWindowAsync(h, SW_HIDE);
-            }
+    explorer_bars().into_iter().for_each(put_away);
+}
+/// The same for the one window that was just shown, right where that is noticed.
+pub fn cover_one(h: HWND) {
+    if !RETURNED.load(SeqCst) && hidden() && is_explorers(h) {
+        put_away(h);
+    }
+}
+fn put_away(h: HWND) {
+    unsafe {
+        if IsWindowVisible(h).as_bool() {
+            // Not waiting: if Explorer hangs, the bar must not hang with it.
+            let _ = ShowWindowAsync(h, SW_HIDE);
         }
     }
 }
-/// After Explorer restarted: its new taskbar knows nothing of the old one.
+/// After Explorer started: its new taskbar knows nothing of the old one. Not for every time it shows one, see `cover`.
 pub fn cover_again() {
     cover();
     ask(|| {
